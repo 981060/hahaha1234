@@ -68,7 +68,7 @@ function renderJoinScreen() {
 }
 
 function renderDeniedScreen() {
-  const text = denied === 'full' ? '房间人数已满（12 人）。' : denied === 'started' ? '游戏已经开始了，等下一局再加入吧。' : '无法加入房间。';
+  const text = denied === 'full' ? '房间人数已满（14 人）。' : denied === 'started' ? '游戏已经开始了，等下一局再加入吧。' : '无法加入房间。';
   $('#app').innerHTML = `
     <section class="p-screen">
       <div class="p-join">

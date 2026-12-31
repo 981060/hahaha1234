@@ -11,7 +11,7 @@
  * ============================================================ */
 const ROOM_KEY = 'wwj-room';
 const STORE_PREFIX = 'wwj-host-';
-const MAX_SEATS = 12;
+const MAX_SEATS = 14;
 const MIN_PLAYERS = 4;
 
 let room = sessionStorage.getItem(ROOM_KEY) || Net.newRoom();
@@ -238,6 +238,9 @@ function promptFor(p) {
     }
 
     case 'dawn': {
+      // 猎人死在天亮：直接在他自己的手机上弹出选择（不用等主持人再点下一步）
+      const hp = hunterPromptFor(p);
+      if (hp) return hp;
       const deaths = dawnDeaths();
       return { type: 'dawn', title: '天亮了', deaths, peace: deaths.length === 0 };
     }
@@ -249,13 +252,8 @@ function promptFor(p) {
           lines: [G.hunterShot ? `猎人带走了 ${seatLabel(G.hunterShot)}` : '猎人放弃开枪'], ack: false,
         };
       }
-      const h = G.pendingHunter && pBySeat(G.pendingHunter.seat);
-      if (h && p.seat === h.seat) {
-        return {
-          type: 'hunter', icon: '🏹', title: '你已出局（猎人）',
-          text: '你是猎人，可以开枪带走一名玩家。', targets: targets((x) => x.seat !== p.seat),
-        };
-      }
+      const hp = hunterPromptFor(p);
+      if (hp) return hp;
       return { type: 'wait', text: '等待猎人行动…' };
     }
 
@@ -283,6 +281,18 @@ function promptFor(p) {
     default:
       return { type: 'wait', text: '等待中…' };
   }
+}
+
+function hunterPromptFor(p) {
+  if (G.hunterDone || !G.pendingHunter) return null;
+  if (G.pendingHunter.seat !== p.seat) return null;
+  const h = pBySeat(p.seat);
+  if (!h || h.role !== 'hunter') return null;
+  return {
+    type: 'hunter', icon: '🏹', title: '你已出局（猎人）',
+    text: '你是猎人，可以开枪带走一名玩家，或放弃开枪。',
+    targets: G.players.filter((x) => x.alive && x.seat !== p.seat).map((x) => ({ seat: x.seat, name: x.name })),
+  };
 }
 
 function canWhitewolfExplode(p) {
@@ -458,7 +468,7 @@ function openVoicesOf(step) {
     case 'night_start': return ['night_start'];
     case 'guard': return ['guard'];
     case 'wolf': return ['wolf'];
-    case 'witch': return ['witch_open', (G.night && G.night.wolfTarget) ? 'witch_die' : 'witch_nodie'];
+    case 'witch': return ['witch_open', 'witch_die'];
     case 'seer': return ['seer'];
     case 'dawn': return ['day'];
     case 'hunter': return ['hunter_die'];
@@ -500,7 +510,14 @@ function nextStepTitle() {
 function hostNext() {
   if (G.phase === 'over') return;
   const i = G.steps.indexOf(G.step);
-  if (i < G.steps.length - 1) { enterStep(G.steps[i + 1]); return; }
+  // 猎人在天亮时已经在自己手机上选完了 → 直接跳过 hunter 步骤
+  let next = null;
+  for (let k = i + 1; k < G.steps.length; k++) {
+    const s = G.steps[k];
+    if (s === 'hunter' && G.hunterDone) continue;
+    next = s; break;
+  }
+  if (next) { enterStep(next); return; }
   if (G.phase === 'night') enterDay();
   else enterNight(true);
 }
@@ -602,7 +619,7 @@ function handleAct(p, msg) {
       G.vote[p.seat] = target; changed = true; break;
     }
     case 'shoot': {
-      if (G.step !== 'hunter' || G.hunterDone) return;
+      if (!['hunter', 'dawn'].includes(G.step) || G.hunterDone) return;
       if (!G.pendingHunter || G.pendingHunter.seat !== p.seat) return;
       if (target && (!isAlive(target) || target === p.seat)) return;
       G.hunterDone = true;
@@ -956,7 +973,7 @@ const STEP_INFO = {
   wolf: { title: '狼人请睁眼', tip: '狼人在各自手机上选击杀目标（白狼王与狼人一起睁眼）；离开本步时按多数票结算，平票随机。', voice: 'wolf' },
   witch: { title: '女巫请睁眼', tip: '女巫手机上会显示今晚被狼人击杀的玩家（有解药时），她可选解药 / 毒药 / 不用。', voice: 'witch_open' },
   seer: { title: '预言家请睁眼', tip: '预言家在手机上选查验对象，结果只显示在他自己的手机上。', voice: 'seer' },
-  dawn: { title: '天亮了 · 公布死讯', tip: '系统已按守卫 / 狼人 / 女巫的结果算好死亡名单。', voice: 'day' },
+  dawn: { title: '天亮了 · 公布死讯', tip: '系统已按守卫 / 狼人 / 女巫的结果算好死亡名单。如果死的是猎人，播报死讯后会自动接“是否发动技能”，猎人在自己手机上选人。', voice: 'day' },
   hunter: { title: '猎人开枪', tip: '猎人在自己手机上选择带走一名玩家，或放弃开枪（被毒杀不能开枪）。', voice: 'hunter_die' },
   speech: { title: '白天发言', tip: '玩家按顺序发言；说完点“下一步”进入投票。', voice: 'speech' },
   vote: { title: '投票放逐', tip: '存活玩家在手机上投票；点“计票并放逐”结算（平票无人出局）。', voice: 'vote' },
@@ -1018,6 +1035,8 @@ function flowStatus() {
         <div class="live-row"><b>${d.length ? '☠️ 昨晚死亡' : '🕊️ 平安夜'}</b> <span class="${d.length ? 'bad-text' : 'ok-text'}">${d.length ? d.map((x) => `${x.seat} 号 ${esc(x.name)}`).join('、') : '没有玩家死亡'}</span></div>
         ${n.guardedHit ? '<div class="live-row dim">（狼人击杀被守卫挡住）</div>' : ''}
         ${n.saved ? '<div class="live-row dim">（狼人击杀被女巫用解药救回）</div>' : ''}
+        ${G.pendingHunter && !G.hunterDone ? `<div class="live-row"><b>🏹 猎人 ${seatLabel(G.pendingHunter.seat)}</b> <span class="dim">等待他在手机上选择是否发动技能…</span></div>` : ''}
+        ${G.hunterDone ? `<div class="live-row"><b>🏹 猎人</b> <span class="${G.hunterShot ? 'bad-text' : 'ok-text'}">${G.hunterShot ? '带走了 ' + seatLabel(G.hunterShot) : '放弃开枪'}</span></div>` : ''}
       </div>`;
     }
     case 'hunter': {
@@ -1309,6 +1328,8 @@ document.addEventListener('click', (e) => {
       if (!d.length) { toast('昨晚没人死亡，已播报平安夜'); Sound.play('peace'); break; }
       const seq = ['death'];
       d.forEach((x, i) => { if (i > 0) seq.push('num_dead_2'); seq.push('num_' + x.seat); });
+      // 如果死的是猎人，播报完死讯后接一句“是否发动技能”，同时他的手机上已经出现选择界面
+      if (G.pendingHunter && G.pendingHunter.source === 'dawn' && !G.hunterDone) seq.push('hunter_ask');
       Sound.play(seq);
       break;
     }

@@ -50,6 +50,8 @@ const PRESETS = [
   { name: '10 人', seats: 10, wolf: 3, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 0 },
   { name: '12 人', seats: 12, wolf: 4, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
   { name: '12 人·白狼王', seats: 12, wolf: 3, whitewolf: 1, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
+  { name: '13 人', seats: 13, wolf: 4, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
+  { name: '14 人', seats: 14, wolf: 5, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
   { name: '15 人', seats: 15, wolf: 4, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
 ];
 
@@ -65,7 +67,7 @@ const VOICES = [
   { g: 'night', id: 'witch',        label: '女巫请睁眼',           full: '女巫请睁眼，今晚死亡的玩家是他，你要使用解药吗' },
   { g: 'night', id: 'witch_open',   label: '女巫请睁眼（短）',     full: '女巫请睁眼' },
   { g: 'night', id: 'witch_die',    label: '昨夜他死了·是否用解药/毒药', full: '昨夜他死了，请问是否使用解药，是否使用毒药' },
-  { g: 'night', id: 'witch_nodie',  label: '昨夜无人死亡·是否用毒药', full: '昨夜没有人死亡，请问是否使用毒药' },
+  { g: 'night', id: 'witch_nodie',  label: '（备用）昨夜无人死亡·毒药', full: '昨夜没有人死亡，请问是否使用毒药' },
   { g: 'night', id: 'witch_poison', label: '要使用毒药吗',         full: '你要使用毒药吗' },
   { g: 'night', id: 'witch_close',  label: '女巫请闭眼',           full: '女巫请闭眼' },
   { g: 'night', id: 'seer',         label: '预言家请睁眼',         full: '预言家请睁眼，请选择你要查验的玩家' },
@@ -83,6 +85,7 @@ const VOICES = [
   { g: 'day',   id: 'exile',        label: '你已被放逐·请留遗言',  full: '你已被放逐，请发表遗言' },
   { g: 'day',   id: 'quiet',        label: '请保持安静',           full: '请保持安静' },
   { g: 'skill', id: 'hunter_die',   label: '猎人出局·是否发动技能', full: '猎人已出局，是否发动技能，带走一名玩家' },
+  { g: 'skill', id: 'hunter_ask',   label: '是否发动技能（死讯后接）', full: '是否发动技能（播报死讯后自动接这句）' },
   { g: 'skill', id: 'hunter_shoot', label: '猎人发动技能·带走了…',  full: '猎人发动技能，带走了（后面会自动接号码语音）' },
   { g: 'skill', id: 'hunter_skip',  label: '猎人放弃开枪',         full: '猎人放弃开枪' },
   { g: 'skill', id: 'explode',      label: '白狼王自爆·带走了…',   full: '白狼王自爆，带走了（后面会自动接号码语音）' },

@@ -192,15 +192,15 @@ function currentSteps() {
   const has = (role) => g.seats.some((s) => s.role === role);
   const steps = [];
   if (g.phase === 'night') {
-    steps.push({ key: 'night_start', title: '天黑请闭眼', voice: 'night_start', tip: '确认所有人都闭眼、不出声后，再点下一步。' });
-    if (has('guard')) steps.push({ key: 'guard', title: '守卫请睁眼', voice: 'guard', tip: '守卫选择要守护的玩家，可以守自己；是否允许连守按房间规则。' });
-    steps.push({ key: 'wolf', title: '狼人请睁眼', voice: 'wolf', tip: '狼人确认队友，统一击杀目标；意见不同时按房间规则（多数票 / 随机）。' });
-    if (has('witch')) steps.push({ key: 'witch', title: '女巫请睁眼', voice: 'witch', tip: '只告知今晚被狼人击杀的玩家。女巫可选解药或毒药，每晚最多用一瓶。' });
-    if (has('seer')) steps.push({ key: 'seer', title: '预言家请睁眼', voice: 'seer', tip: '预言家查验一名玩家，用手势告知阵营（好 / 狼）。' });
+    steps.push({ key: 'night_start', title: '天黑请闭眼', voice: ['night_start'], tip: '确认所有人都闭眼、不出声后，再点下一步。' });
+    if (has('guard')) steps.push({ key: 'guard', title: '守卫请睁眼', voice: ['guard'], tip: '守卫选择要守护的玩家，可以守自己；是否允许连守按房间规则。' });
+    steps.push({ key: 'wolf', title: '狼人请睁眼', voice: ['wolf'], tip: '狼人确认队友，统一击杀目标；意见不同时按房间规则（多数票 / 随机）。' });
+    if (has('witch')) steps.push({ key: 'witch', title: '女巫请睁眼', voice: ['witch_open', 'witch_die'], tip: '只告知今晚被狼人击杀的玩家。女巫可选解药或毒药，每晚最多用一瓶。' });
+    if (has('seer')) steps.push({ key: 'seer', title: '预言家请睁眼', voice: ['seer'], tip: '预言家查验一名玩家，用手势告知阵营（好 / 狼）。' });
   } else {
-    steps.push({ key: 'dawn', title: '天亮了 · 公布死讯', voice: 'day', tip: '先在座位图点“出局”标记昨晚死亡的人，再点「播报死讯」；没人死就点「平安夜」。如果死的是猎人，播报完会自动弹出猎人技能界面。' });
-    steps.push({ key: 'speech', title: '白天发言', voice: 'speech', tip: '按顺序发言，说完可点「下一步」进入投票。' });
-    steps.push({ key: 'vote', title: '投票放逐', voice: 'vote', tip: '点「选择被放逐玩家」，在弹窗中选中得票最多的人；若被放逐的是猎人，会自动弹出猎人技能界面。' });
+    steps.push({ key: 'dawn', title: '天亮了 · 公布死讯', voice: ['day'], tip: '先在座位图点“出局”标记昨晚死亡的人，再点「播报死讯」；没人死就点「平安夜」。如果死的是猎人，播报完会自动弹出猎人技能界面。' });
+    steps.push({ key: 'speech', title: '白天发言', voice: ['speech'], tip: '按顺序发言，说完可点「下一步」进入投票。' });
+    steps.push({ key: 'vote', title: '投票放逐', voice: ['vote'], tip: '点「选择被放逐玩家」，在弹窗中选中得票最多的人；若被放逐的是猎人，会自动弹出猎人技能界面。' });
   }
   return steps;
 }
@@ -287,9 +287,21 @@ function deal() {
   toast('发牌完成：共 ' + c.seats + ' 人，身份已隐藏在你的屏幕里');
 }
 
+function closeVoicesOf(step) {
+  switch (step) {
+    case 'guard': return ['guard_close'];
+    case 'wolf': return ['wolf_close'];
+    case 'witch': return ['witch_close'];
+    case 'seer': return ['seer_close'];
+    default: return [];
+  }
+}
+
 function nextStep() {
   const g = state.game;
+  const prev = currentStep().key;
   const steps = currentSteps();
+  let seq = [];
   if (g.stepIdx < steps.length - 1) {
     g.stepIdx++;
   } else if (g.phase === 'night') {
@@ -304,7 +316,11 @@ function nextStep() {
   updateStatus();
   updateFlow();
   updateSeats();
-  if (g.autoVoice) Sound.play(currentStep().voice);
+  // 自动播报：上一步的“请闭眼” → 本步的“请睁眼”
+  if (g.autoVoice) {
+    seq = [...closeVoicesOf(prev), ...(currentStep().voice || [])];
+    if (seq.length) Sound.play(seq);
+  }
 }
 
 function prevStep() {
@@ -381,10 +397,12 @@ async function announceDeath() {
   }
   const seq = ['death'];
   nums.forEach((n, i) => { if (i > 0) seq.push('num_dead_2'); seq.push('num_' + n); });
+  const hunterInNums = pendingHunters(nums).length > 0;
+  if (hunterInNums) seq.push('hunter_ask'); // 死讯后接一句“是否发动技能”
   const finished = await Sound.play(seq);
   if (!finished) return; // 播报被打断（手动停止 / 切到别的语音）就不弹窗
   // 播报完死讯：如果死者中有猎人，弹出猎人界面让他决定是否开枪
-  promptHunter(nums);
+  promptHunter(nums, { silent: hunterInNums });
 }
 
 /* ---------- 猎人技能：死亡即询问 ---------- */
@@ -394,14 +412,14 @@ function pendingHunters(nums) {
   return pool.filter((s) => s && s.role === 'hunter' && !s.alive && !s.skillUsed);
 }
 
-function promptHunter(nums) {
+function promptHunter(nums, opts) {
   const list = pendingHunters(nums);
   if (!list.length) return false;
-  openHunterPrompt(list[0]);
+  openHunterPrompt(list[0], opts);
   return true;
 }
 
-function openHunterPrompt(h) {
+function openHunterPrompt(h, opts) {
   const g = state.game;
   showModal(`
     <div class="peek hunter-peek">
@@ -419,7 +437,7 @@ function openHunterPrompt(h) {
         <p class="hint sm">若今晚是被女巫毒杀，不能发动技能，请点「放弃开枪」。</p>
       </div>
     </div>`);
-  if (g.autoVoice) Sound.play('hunter_die');
+  if (g.autoVoice && !(opts && opts.silent)) Sound.play('hunter_die');
 }
 
 function hunterSkip(n) {
@@ -616,7 +634,7 @@ document.addEventListener('click', (e) => {
     case 'do-setup': closeModal(); state.view = 'setup'; saveState(); render(); break;
     case 'next-step': nextStep(); break;
     case 'prev-step': prevStep(); break;
-    case 'replay': Sound.play(currentStep().voice); break;
+    case 'replay': { const v = currentStep().voice || []; if (v.length) Sound.play(v); break; }
     case 'announce-death': announceDeath(); break;
     case 'announce-peace': Sound.play('peace'); break;
     case 'open-vote': openPick('vote'); break;

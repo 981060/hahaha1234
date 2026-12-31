@@ -70,6 +70,7 @@ $lines = [ordered]@{
   'hunter'        = '猎人请睁眼，你可以开枪带走一名玩家'
   'hunter_close'  = '猎人请闭眼'
   'hunter_die'    = '猎人已出局，是否发动技能，带走一名玩家'
+  'hunter_ask'    = '是否发动技能'
   'hunter_shoot'  = '猎人发动技能，带走了'
   'hunter_skip'   = '猎人放弃开枪'
   'explode'       = '白狼王自爆，带走了'
