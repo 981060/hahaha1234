@@ -265,14 +265,16 @@ const Sound = (() => {
     if (playing !== null) { playing = null; emitPlay(); }
   }
 
-  /* 返回 true = 整段播完；false = 被打断（stop / 又点了别的语音） */
+  /* 返回 true = 整段播完；false = 被打断（stop / 又点了别的语音）
+   * 数组里可以放数字表示停顿毫秒数，例如 ['wolf_close', 2000, 'witch_open', 'witch_die'] */
   async function playSeq(ids, gap = 180) {
-    const list = Array.isArray(ids) ? ids.filter(Boolean) : [ids];
+    const list = Array.isArray(ids) ? ids.filter((x) => x !== null && x !== undefined && x !== '') : [ids];
     if (!list.length) return true;
     stop();
     const myToken = token;
     for (const id of list) {
       if (myToken !== token) return false;
+      if (typeof id === 'number') { await sleep(id); continue; }
       await playOne(id, myToken);
       if (myToken !== token) return false;
       await sleep(gap);

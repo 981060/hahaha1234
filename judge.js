@@ -87,7 +87,7 @@ function renderSetup() {
 function renderGame() {
   const g = state.game;
   $('#app').innerHTML = `
-  <section class="game">
+  <section class="game solo">
     <div class="statusbar">
       <div class="status-main" id="statusMain"></div>
       <button class="chip" data-act="new-game">重新开局</button>
@@ -95,40 +95,30 @@ function renderGame() {
 
     <div id="winBanner" class="win-banner" hidden></div>
 
-    <div class="cols">
-      <div class="col">
-        <section class="card seats-card">
-          <div class="card-title">
-            <h2>身份总览 <small>主持人可见 · 存活 <b id="aliveCount"></b></small></h2>
-            <button class="chip" id="toggleRoles" data-act="toggle-roles"></button>
-          </div>
-          <div id="seatGrid" class="seat-grid"></div>
-          <p class="hint sm">点座位可 <b>查看身份牌</b>（按住显示）、<b>标记出局 / 恢复存活</b>。</p>
-        </section>
-
-        <section class="card flow-card">
-          <div class="card-title"><h2>流程控制</h2><span id="stepDots" class="dots"></span></div>
-          <div id="flowBody"></div>
-        </section>
+    <section class="card seats-card">
+      <div class="card-title">
+        <h2>身份总览 <small>主持人可见 · 存活 <b id="aliveCount"></b></small></h2>
+        <button class="chip" id="toggleRoles" data-act="toggle-roles"></button>
       </div>
+      <div id="seatGrid" class="seat-grid"></div>
+      <p class="hint sm">点座位可 <b>查看身份牌</b>（按住显示）、<b>标记出局 / 恢复存活</b>、<b>🛡 本回合被守卫守护</b>（挡一次狼刀）。</p>
+    </section>
 
-      <div class="col">
-        <section class="card voice-card">
-          <div class="card-title">
-            <h2>法官专用语音</h2>
-            <div class="voice-tools">
-              <span id="voiceNow" class="voice-now"></span>
-              <button class="chip" data-act="stop-voice">⏹ 停止</button>
-            </div>
-          </div>
-          <div class="voice-opt">
-            <label class="switch"><input type="checkbox" id="autoVoiceChk"> <span>随流程自动播报</span></label>
-            <label class="vol">音量 <input type="range" id="volRange" min="0" max="100" step="5"></label>
-          </div>
-          <div id="voicePanel"></div>
-        </section>
+    <section class="card flow-card">
+      <div class="card-title">
+        <h2>流程控制</h2>
+        <div class="voice-tools">
+          <span id="stepDots" class="dots"></span>
+          <span id="voiceNow" class="voice-now"></span>
+          <button class="chip" data-act="stop-voice">⏹ 停止</button>
+        </div>
       </div>
-    </div>
+      <div class="voice-opt">
+        <label class="switch"><input type="checkbox" id="autoVoiceChk"> <span>随流程自动播报（说完“请闭眼”停 2 秒再说下一步）</span></label>
+        <label class="vol">音量 <input type="range" id="volRange" min="0" max="100" step="5"></label>
+      </div>
+      <div id="flowBody"></div>
+    </section>
   </section>`;
 
   $('#autoVoiceChk').checked = !!g.autoVoice;
@@ -137,28 +127,16 @@ function renderGame() {
   $('#volRange').addEventListener('input', (e) => { g.volume = Number(e.target.value) / 100; Sound.setVolume(g.volume); saveState(); });
   Sound.setVolume(g.volume ?? 0.9);
 
-  buildVoicePanel();
   updateStatus();
   updateSeats();
   updateFlow();
   updateWin();
 
-  // 后台预载本局常用语音，点按钮就能立刻出声
-  const ids = VOICES.filter((v) => v.g !== 'other').map((v) => v.id);
+  // 后台预载本局要用到的语音，点按钮就能立刻出声
+  const ids = ['night_start', 'guard', 'guard_close', 'wolf', 'wolf_close', 'witch_open', 'witch_die', 'witch_close', 'seer', 'seer_close',
+    'day', 'death', 'peace', 'speech', 'vote', 'vote_end', 'end', 'hunter_die', 'hunter_ask', 'hunter_shoot', 'hunter_skip', 'num_dead_2'];
   for (let i = 1; i <= 18; i++) ids.push('num_' + i);
   setTimeout(() => Sound.preload(ids), 350);
-}
-
-function buildVoicePanel() {
-  const groups = [['night', '夜 晚'], ['day', '白 天'], ['skill', '技 能'], ['other', '警长 / 通用']];
-  $('#voicePanel').innerHTML = groups.map(([g, name]) => `
-    <div class="voice-group">
-      <div class="voice-group-name">${name}</div>
-      <div class="voice-grid">
-        ${VOICES.filter((v) => v.g === g).map((v) =>
-          `<button class="voice" data-act="voice" data-id="${v.id}" title="${esc(v.full)}">${esc(v.label)}</button>`).join('')}
-      </div>
-    </div>`).join('');
 }
 
 function updateStatus() {
@@ -175,10 +153,11 @@ function updateSeats() {
 
   $('#seatGrid').innerHTML = g.seats.map((s) => {
     const info = ROLES[s.role];
-    const cls = [info.evil ? 'evil' : 'good', (!info.evil && s.role !== 'villager') ? 'god' : '', s.alive ? '' : 'dead', g.showRoles ? '' : 'masked'].join(' ').trim();
+    const cls = [info.evil ? 'evil' : 'good', (!info.evil && s.role !== 'villager') ? 'god' : '', s.alive ? '' : 'dead', g.showRoles ? '' : 'masked', (s.guardRound === g.round && s.alive) ? 'guarded' : ''].join(' ').trim();
     return `<button class="seat ${cls}" data-act="seat" data-n="${s.n}">
       <span class="seat-n">${s.n}</span>
       <span class="seat-role">${g.showRoles ? info.icon + ' ' + info.name : '？？？'}</span>
+      ${s.guardRound === g.round && s.alive ? `<span class="seat-guard ${s.guardUsed ? 'used' : ''}" title="本回合被守卫守护，可挡一次狼刀">🛡</span>` : ''}
       ${s.alive ? '' : '<span class="seat-dead">出局</span>'}
     </button>`;
   }).join('');
@@ -192,18 +171,34 @@ function currentSteps() {
   const has = (role) => g.seats.some((s) => s.role === role);
   const steps = [];
   if (g.phase === 'night') {
-    steps.push({ key: 'night_start', title: '天黑请闭眼', voice: ['night_start'], tip: '确认所有人都闭眼、不出声后，再点下一步。' });
-    if (has('guard')) steps.push({ key: 'guard', title: '守卫请睁眼', voice: ['guard'], tip: '守卫选择要守护的玩家，可以守自己；是否允许连守按房间规则。' });
-    steps.push({ key: 'wolf', title: '狼人请睁眼', voice: ['wolf'], tip: '狼人确认队友，统一击杀目标；意见不同时按房间规则（多数票 / 随机）。' });
-    if (has('witch')) steps.push({ key: 'witch', title: '女巫请睁眼', voice: ['witch_open', 'witch_die'], tip: '只告知今晚被狼人击杀的玩家。女巫可选解药或毒药，每晚最多用一瓶。' });
-    if (has('seer')) steps.push({ key: 'seer', title: '预言家请睁眼', voice: ['seer'], tip: '预言家查验一名玩家，用手势告知阵营（好 / 狼）。' });
+    steps.push({ key: 'night_start', title: '天黑请闭眼', tip: '确认所有人都闭眼、不出声后，再点下一步。' });
+    if (has('guard')) steps.push({ key: 'guard', title: '守卫请睁眼', tip: '守卫选择要守护的玩家（可以守自己，不能连续两晚守同一人）。选好后点下面的「🛡 选择守护对象」标记，本回合他被狼刀会挡下一次死亡。' });
+    steps.push({ key: 'wolf', title: '狼人请睁眼', tip: '狼人确认队友，统一击杀目标；意见不同时按房间规则（多数票 / 随机）。' });
+    if (has('witch')) steps.push({ key: 'witch', title: '女巫请睁眼', tip: '只告知今晚被狼人击杀的玩家（还有解药时）。女巫可选解药或毒药，每晚最多用一瓶。' });
+    if (has('seer')) steps.push({ key: 'seer', title: '预言家请睁眼', tip: '预言家查验一名玩家，用手势告知阵营（好 / 狼）。' });
   } else {
-    steps.push({ key: 'dawn', title: '天亮了 · 公布死讯', voice: ['day'], tip: '先在座位图点“出局”标记昨晚死亡的人，再点「播报死讯」；没人死就点「平安夜」。如果死的是猎人，播报完会自动弹出猎人技能界面。' });
-    steps.push({ key: 'speech', title: '白天发言', voice: ['speech'], tip: '按顺序发言，说完可点「下一步」进入投票。' });
-    steps.push({ key: 'vote', title: '投票放逐', voice: ['vote'], tip: '点「选择被放逐玩家」，在弹窗中选中得票最多的人；若被放逐的是猎人，会自动弹出猎人技能界面。' });
+    steps.push({ key: 'dawn', title: '天亮了 · 公布死讯', tip: '在座位图点「出局」标记昨晚死亡的人（被🛡守护的人会挡下这次死亡，再点一次才会强制出局），再点「播报死讯」；没人死就点「平安夜」。' });
+    steps.push({ key: 'speech', title: '白天发言', tip: '按顺序发言，说完可点「下一步」进入投票。' });
+    steps.push({ key: 'vote', title: '投票放逐', tip: '点「选择被放逐玩家」，在弹窗中选中得票最多的人；若被放逐的是猎人，会自动弹出猎人技能界面。' });
   }
   return steps;
 }
+
+/* 每步要说的语音：open = 进入本步时自动播的；close = 离开本步时自动播的（接 2 秒后下一步）；extra = 本步可手动点的补充语音 */
+function stepVoices(key) {
+  switch (key) {
+    case 'night_start': return { open: ['night_start'], close: [] };
+    case 'guard': return { open: ['guard'], close: ['guard_close'] };
+    case 'wolf': return { open: ['wolf'], close: ['wolf_close'] };
+    case 'witch': return { open: ['witch_open', 'witch_die'], close: ['witch_close'] };
+    case 'seer': return { open: ['seer'], close: ['seer_close'] };
+    case 'dawn': return { open: ['day'], close: [], extra: ['death', 'peace', 'hunter_ask'] };
+    case 'speech': return { open: ['speech'], close: [] };
+    case 'vote': return { open: ['vote'], close: [], extra: ['vote_end'] };
+    default: return { open: [], close: [], extra: [] };
+  }
+}
+const STEP_PAUSE = 2000; // “请闭眼”之后停 2 秒再说下一步
 
 function currentStep() {
   const steps = currentSteps();
@@ -224,16 +219,24 @@ function updateFlow() {
     ? '下一步：' + steps[i + 1].title
     : (g.phase === 'night' ? '天亮了 · 进入第 ' + g.round + ' 天' : '进入第 ' + (g.round + 1) + ' 夜');
 
+  const v = stepVoices(step.key);
+  const voiceBtns = [...v.open, ...(v.extra || []), ...v.close]
+    .map((id) => `<button class="btn ghost voice-btn" data-act="voice" data-id="${id}" title="${esc(VOICE_LABEL[id] || id)}">${esc(VOICE_LABEL[id] || id)}</button>`).join('');
+  const guardNow = guardSeat();
+
   $('#flowBody').innerHTML = `
     <div class="flow-now">
       <span class="flow-idx">${i + 1} / ${steps.length}</span>
       <h3>${esc(step.title)}</h3>
       <p class="flow-tip">${esc(step.tip)}</p>
+      ${guardNow ? `<p class="flow-guard">🛡 本回合守卫守护：<b>${guardNow.n} 号</b>${guardNow.guardUsed ? '（已挡过一次狼刀）' : '（被狼刀时挡一次死亡）'}</p>` : ''}
     </div>
     <div class="flow-actions">
+      ${step.key === 'guard' ? `<button class="btn" data-act="guard-pick">🛡 ${guardNow ? '更换守护对象（当前 ' + guardNow.n + ' 号）' : '选择守护对象'}</button>` : ''}
       ${step.key === 'dawn' ? `<button class="btn" data-act="announce-death">📣 播报死讯</button><button class="btn" data-act="announce-peace">🕊️ 平安夜</button>` : ''}
       ${step.key === 'vote' ? `<button class="btn" data-act="open-vote">⚖️ 选择被放逐玩家</button>` : ''}
       <button class="btn ghost" data-act="replay">🔊 重播本步语音</button>
+      ${voiceBtns}
     </div>
     <div class="flow-nav">
       <button class="btn ghost" data-act="prev-step" ${g.phase === 'night' && i === 0 ? 'disabled' : ''}>上一步</button>
@@ -270,10 +273,11 @@ function deal() {
 
   const prev = state.game || {};
   state.game = {
-    seats: roles.map((role, idx) => ({ n: idx + 1, role, alive: true, deadAt: null, skillUsed: false })),
+    seats: roles.map((role, idx) => ({ n: idx + 1, role, alive: true, deadAt: null, skillUsed: false, guardRound: 0, guardUsed: false })),
     round: 1,
     phase: 'night',
     stepIdx: 0,
+    guardPrev: 0,
     showRoles: true,
     autoVoice: prev.autoVoice !== undefined ? prev.autoVoice : true,
     volume: prev.volume !== undefined ? prev.volume : 0.9,
@@ -284,41 +288,72 @@ function deal() {
   saveState();
   closeModal();
   render();
+  if (state.game.autoVoice) Sound.play(stepVoices(currentStep().key).open);
   toast('发牌完成：共 ' + c.seats + ' 人，身份已隐藏在你的屏幕里');
 }
 
-function closeVoicesOf(step) {
-  switch (step) {
-    case 'guard': return ['guard_close'];
-    case 'wolf': return ['wolf_close'];
-    case 'witch': return ['witch_close'];
-    case 'seer': return ['seer_close'];
-    default: return [];
-  }
+/* ---------- 守卫：一回合守卫标志（本回合被狼刀挡一次死亡） ---------- */
+function guardSeat() {
+  const g = state.game;
+  if (!g) return null;
+  return g.seats.find((s) => s.alive && s.guardRound === g.round) || null;
+}
+
+function setGuard(n) {
+  const g = state.game;
+  const s = g.seats[n - 1];
+  if (!s || !s.alive) return;
+  g.seats.forEach((x) => { if (x.guardRound === g.round) { x.guardRound = 0; x.guardUsed = false; } });
+  s.guardRound = g.round;
+  s.guardUsed = false;
+  saveState();
+  closeModal();
+  updateSeats();
+  updateFlow();
+  toast(`🛡 已标记 ${n} 号本回合被守卫守护（被狼刀时挡一次死亡）`);
+}
+
+function clearGuard(n) {
+  const g = state.game;
+  const s = g.seats[n - 1];
+  if (s) { s.guardRound = 0; s.guardUsed = false; }
+  saveState();
+  closeModal();
+  updateSeats();
+  updateFlow();
+  toast(`已取消 ${n} 号的守卫守护`);
 }
 
 function nextStep() {
   const g = state.game;
-  const prev = currentStep().key;
+  const prevKey = currentStep().key;
   const steps = currentSteps();
   let seq = [];
   if (g.stepIdx < steps.length - 1) {
     g.stepIdx++;
   } else if (g.phase === 'night') {
+    const gs = guardSeat();
+    if (gs) g.guardPrev = gs.n; // 下一晚守卫不能再守同一人
     g.phase = 'day';
     g.stepIdx = 0;
   } else {
+    // 进入新的一夜：上一回合的守卫守护标记清空
     g.phase = 'night';
     g.round++;
     g.stepIdx = 0;
+    g.seats.forEach((s) => { s.guardRound = 0; s.guardUsed = false; });
   }
   saveState();
   updateStatus();
   updateFlow();
   updateSeats();
-  // 自动播报：上一步的“请闭眼” → 本步的“请睁眼”
+  // 自动播报：上一步的“请闭眼” → 停 2 秒 → 本步的“请睁眼”
   if (g.autoVoice) {
-    seq = [...closeVoicesOf(prev), ...(currentStep().voice || [])];
+    const prevClose = stepVoices(prevKey).close || [];
+    const nextOpen = stepVoices(currentStep().key).open || [];
+    seq = [...prevClose];
+    if (prevClose.length && nextOpen.length) seq.push(STEP_PAUSE);
+    seq.push(...nextOpen);
     if (seq.length) Sound.play(seq);
   }
 }
@@ -336,11 +371,21 @@ function prevStep() {
   updateSeats();
 }
 
-function markOut(n) {
+function markOut(n, force) {
   const g = state.game;
   const s = g.seats[n - 1];
   if (!s || !s.alive) return;
   const step = currentStep();
+  const nightOrDawn = g.phase === 'night' || step.key === 'dawn';
+  // 一回合守卫：本回合被狼刀时挡一次死亡（再点一次才会强制出局）
+  if (!force && nightOrDawn && s.guardRound === g.round && !s.guardUsed) {
+    s.guardUsed = true;
+    saveState();
+    updateSeats();
+    updateFlow();
+    toast(`🛡 守卫守护生效：${n} 号挡下了这次狼刀（若确实是女巫毒杀，再点一次才会出局）`);
+    return;
+  }
   s.alive = false;
   s.deadAt = { round: g.round, phase: (g.phase === 'night' || step.key === 'dawn') ? 'night' : 'day' };
   saveState();
@@ -491,12 +536,14 @@ function openSeatSheet(n) {
       </div>
       <div class="role-line">
         ${g.showRoles
-          ? `${info.icon} <b>${info.name}</b> · ${info.evil ? '狼人阵营' : '好人阵营'}${s.role === 'hunter' ? (s.skillUsed ? ' · 已开过枪' : '') : ''}`
+          ? `${info.icon} <b>${info.name}</b> · ${info.evil ? '狼人阵营' : '好人阵营'}${s.role === 'hunter' ? (s.skillUsed ? ' · 已开过枪' : '') : ''}${(s.guardRound === g.round && s.alive) ? ' · 🛡 本回合被守卫守护' + (s.guardUsed ? '（已挡过）' : '') : ''}`
           : '身份已隐藏（点座位图右上角可显示全部身份）'}
       </div>
       ${(!s.alive && s.role === 'hunter' && !s.skillUsed)
         ? `<button class="btn block" data-act="hunter-again" data-n="${n}">🏹 猎人发动技能（选择带走一人）</button>` : ''}
       <button class="btn block" data-act="sheet-peek" data-n="${n}">👁 查看身份牌（按住屏幕才显示）</button>
+      ${s.alive
+        ? `<button class="btn block" data-act="sheet-guard" data-n="${n}">${s.guardRound === g.round ? '🛡 取消本回合守卫守护' : '🛡 标记本回合被守卫守护（挡一次狼刀）'}</button>` : ''}
       ${s.alive
         ? `<button class="btn danger block" data-act="sheet-out" data-n="${n}">☠ 标记出局</button>`
         : `<button class="btn block" data-act="sheet-in" data-n="${n}">♻ 恢复存活</button>`}
@@ -543,8 +590,8 @@ let pickMode = 'vote', pickHunter = 0;
 function openPick(mode) {
   pickMode = mode;
   const g = state.game;
-  const alive = g.seats.filter((s) => s.alive);
-  const title = mode === 'vote' ? '投票放逐' : '🏹 猎人开枪 · 选择带走一名玩家';
+  const alive = g.seats.filter((s) => s.alive && (mode !== 'guard' || s.n !== (g.guardPrev || 0)));
+  const title = mode === 'vote' ? '投票放逐' : mode === 'guard' ? '🛡 守卫 · 选择本回合守护对象' : '🏹 猎人开枪 · 选择带走一名玩家';
   showModal(`
     <div class="sheet">
       <div class="sheet-head">
@@ -642,7 +689,15 @@ document.addEventListener('click', (e) => {
       const mode = pickMode, hn = pickHunter;
       closeModal();
       if (mode === 'hunter') killByHunter(n, hn);
+      else if (mode === 'guard') setGuard(n);
       else { markOut(n); promptHunter([n]); } // 被放逐的是猎人 → 立即弹出猎人技能界面
+      break;
+    }
+    case 'guard-pick': openPick('guard'); break;
+    case 'sheet-guard': {
+      const g = state.game, s = g.seats[n - 1];
+      if (!s) break;
+      if (s.guardRound === g.round) clearGuard(n); else setGuard(n);
       break;
     }
     case 'hunter-open': pickHunter = n; openPick('hunter'); break;
@@ -673,7 +728,7 @@ document.addEventListener('click', (e) => {
   Sound.onChange((id) => {
     const now = $('#voiceNow');
     if (now) now.textContent = id ? '🔊 ' + (VOICE_LABEL[id] || '') : '';
-    $$('#voicePanel .voice').forEach((b) => b.classList.toggle('playing', !!id && b.dataset.id === id));
+    $$('#flowBody .voice-btn').forEach((b) => b.classList.toggle('playing', !!id && b.dataset.id === id));
   });
 })();
 
