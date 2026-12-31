@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0a0c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="format-detection" content="telephone=no">
+  <title>狼人杀 · 玩家端</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="player-body">
+  <header class="top">
+    <div class="brand"><span class="brand-mark">狼</span>玩家端</div>
+    <div class="top-actions">
+      <span id="connBadge" class="chip locked">○ 连接中…</span>
+      <span id="roomChip" class="chip"></span>
+    </div>
+  </header>
+  <main id="app"></main>
+  <div id="modal" class="modal" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="lib/peerjs.min.js"></script>
+  <script src="common.js"></script>
+  <script src="net.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>
