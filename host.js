@@ -397,19 +397,36 @@ function resolveNight() {
   const n = G.night;
   const killed = n.wolfTarget || 0;
   const guarded = n.guardTarget || 0;
-  const saved = n.witchAct === 'save' && killed && G.potion.antidote;
+  const guardedHit = !!(killed && guarded === killed);
+  const saved = !!(n.witchAct === 'save' && killed && G.potion.antidote);
   if (saved) G.potion.antidote = false;
+  const sameGuardSave = guardedHit && saved; // 同守同救：守卫守护 + 女巫解药同一个人 → 两个效果同时失效，依旧死亡
   const deaths = [];
-  if (killed && !saved && guarded !== killed) deaths.push(killed);
+  if (killed && !(guardedHit || saved)) deaths.push(killed);
+  if (sameGuardSave) deaths.push(killed);
+  let witchBacklash = 0;
   if (n.witchAct === 'poison' && n.witchPoison) {
     G.potion.poison = false;
     if (!deaths.includes(n.witchPoison)) deaths.push(n.witchPoison);
+    // 毒药毒中守卫守护的人 → 女巫被反噬死亡
+    if (guarded && guarded === n.witchPoison) {
+      const w = G.players.find((p) => p.role === 'witch' && p.alive && p.seat !== n.witchPoison);
+      if (w) {
+        if (!deaths.includes(w.seat)) deaths.push(w.seat);
+        witchBacklash = w.seat;
+      }
+    }
   }
   G.guardPrev = guarded || 0;
   n.deaths = deaths;
-  n.saved = !!saved;
-  n.guardedHit = !!(killed && guarded === killed);
-  deaths.forEach((seat) => kill(seat, 'night'));
+  n.saved = saved && !sameGuardSave;
+  n.guardedHit = guardedHit && !sameGuardSave;
+  n.sameGuardSave = sameGuardSave;
+  n.witchBacklash = witchBacklash;
+  deaths.forEach((seat) => { kill(seat, 'night'); });
+  // 标记出局原因（用于播报“是否发动技能”与被毒猎人不能开枪）
+  if (n.witchAct === 'poison' && n.witchPoison) { const tp = pBySeat(n.witchPoison); if (tp && !tp.alive) tp.deadAt.reason = 'poison'; }
+  if (witchBacklash) { const wb = pBySeat(witchBacklash); if (wb && !wb.alive) wb.deadAt.reason = 'backlash'; }
   const h = G.players.find((p) => p.role === 'hunter' && deaths.includes(p.seat) && p.seat !== n.witchPoison && !p.skillUsed);
   G.pendingHunter = h ? { seat: h.seat, source: 'dawn' } : null;
   if (!G.pendingHunter) checkWinner(); // 猎人还需开枪时，等开完枪再结算胜负
@@ -423,6 +440,7 @@ function enterNight(increment, extraBefore) {
   G.night = {
     guardTarget: 0, guardDone: false, wolfVotes: {}, wolfDone: false, wolfTarget: 0, wolfTie: false,
     witchAct: null, witchPoison: 0, seerCheck: null, deaths: [], saved: false, guardedHit: false,
+    sameGuardSave: false, witchBacklash: 0,
   };
   G.acks = {};
   const steps = ['night_start'];
@@ -1033,8 +1051,10 @@ function flowStatus() {
       const d = dawnDeaths();
       return `<div class="flow-live">
         <div class="live-row"><b>${d.length ? '☠️ 昨晚死亡' : '🕊️ 平安夜'}</b> <span class="${d.length ? 'bad-text' : 'ok-text'}">${d.length ? d.map((x) => `${x.seat} 号 ${esc(x.name)}`).join('、') : '没有玩家死亡'}</span></div>
+        ${n.sameGuardSave ? '<div class="live-row dim">（同守同救失效：守卫守护 + 女巫解药同一个人 → 两个效果都失效，仍然死亡）</div>' : ''}
         ${n.guardedHit ? '<div class="live-row dim">（狼人击杀被守卫挡住）</div>' : ''}
         ${n.saved ? '<div class="live-row dim">（狼人击杀被女巫用解药救回）</div>' : ''}
+        ${n.witchBacklash ? `<div class="live-row dim">（毒药毒中守卫守护的人 → 女巫 ${seatLabel(n.witchBacklash)} 被反噬死亡）</div>` : ''}
         ${G.pendingHunter && !G.hunterDone ? `<div class="live-row"><b>🏹 猎人 ${seatLabel(G.pendingHunter.seat)}</b> <span class="dim">等待他在手机上选择是否发动技能…</span></div>` : ''}
         ${G.hunterDone ? `<div class="live-row"><b>🏹 猎人</b> <span class="${G.hunterShot ? 'bad-text' : 'ok-text'}">${G.hunterShot ? '带走了 ' + seatLabel(G.hunterShot) : '放弃开枪'}</span></div>` : ''}
       </div>`;
@@ -1328,8 +1348,12 @@ document.addEventListener('click', (e) => {
       if (!d.length) { toast('昨晚没人死亡，已播报平安夜'); Sound.play('peace'); break; }
       const seq = ['death'];
       d.forEach((x, i) => { if (i > 0) seq.push('num_dead_2'); seq.push('num_' + x.seat); });
-      // 如果死的是猎人，播报完死讯后接一句“是否发动技能”，同时他的手机上已经出现选择界面
-      if (G.pendingHunter && G.pendingHunter.source === 'dawn' && !G.hunterDone) seq.push('hunter_ask');
+      // 死讯后统一问一句“是否发动技能”；但猎人被毒杀（不能发动技能）时不问
+      const hunterPoisoned = d.some((x) => {
+        const s = pBySeat(x.seat);
+        return s && s.role === 'hunter' && s.deadAt && (s.deadAt.reason === 'poison');
+      });
+      if (!hunterPoisoned) seq.push('hunter_ask');
       Sound.play(seq);
       break;
     }
