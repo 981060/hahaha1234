@@ -183,9 +183,9 @@ function currentSteps() {
   const steps = [];
   if (g.phase === 'night') {
     steps.push({ key: 'night_start', title: '天黑请闭眼', tip: '确认所有人都闭眼、不出声后，再点下一步。' });
-    if (has('guard')) steps.push({ key: 'guard', title: '守卫请睁眼', tip: '守卫选择要守护的玩家（可以守自己，不能连续两晚守同一人）。选好后点下面的「🛡 选择守护对象」标记，本回合他被狼刀会挡下一次死亡；但若女巫的解药救的也是同一个人，同守同救两者都失效。' });
+    if (has('guard')) steps.push({ key: 'guard', title: '守卫请睁眼', tip: '守卫选择要守护的玩家（可以守自己，不能连续两晚守同一人）。选好后点下面的「🛡 选择守护对象」标记：被狼刀时挡下一次死亡，也能挡住女巫的毒药（此时女巫会反噬死亡）；但若女巫的解药救的也是同一个人，同守同救两者都失效。' });
     steps.push({ key: 'wolf', title: '狼人请睁眼', tip: '狼人确认队友，统一击杀目标；意见不同时按房间规则（多数票 / 随机）。' });
-    if (has('witch')) steps.push({ key: 'witch', title: '女巫请睁眼', tip: '只告知今晚被狼人击杀的玩家（还有解药时）。点女巫座位可切换 💊解药/☠️毒药、并用「💊 选择解药救的人」标记她救了谁；毒药毒到被守卫守护的人 → 女巫被反噬死亡。' });
+    if (has('witch')) steps.push({ key: 'witch', title: '女巫请睁眼', tip: '只告知今晚被狼人击杀的玩家（还有解药时）。点女巫座位可切换 💊解药/☠️毒药、并用「💊 选择解药救的人」标记她救了谁；毒药毒到被守卫守护的人 → 守卫挡下毒药（被毒者不死），女巫被反噬死亡。' });
     if (has('seer')) steps.push({ key: 'seer', title: '预言家请睁眼', tip: '预言家查验一名玩家，用手势告知阵营（好 / 狼）。' });
   } else {
     steps.push({ key: 'dawn', title: '天亮了 · 公布死讯', tip: '点座位 → 选「出局方式」：被狼刀的点「🐺 狼刀出局」（被🛡守护的人会挡下这一次），被毒的点「🧪 毒药出局」，然后点「播报死讯」；没人死就点「平安夜」。' });
@@ -471,29 +471,33 @@ function markOut(n, reason) {
     }
   }
 
-  // —— 真正出局 ——
-  s.alive = false;
-  s.deadAt = { round: g.round, phase: DEATH_REASONS[reason].phase, reason };
-
-  // —— 毒药毒中守卫守护的人：女巫被反噬死亡 ——
-  let backlashWitch = null;
+  // —— 毒药毒中守卫守护的人：守卫挡下毒药（被毒者不死），女巫被反噬死亡 ——
   if (reason === 'poison' && s.guardRound === g.round && !s.guardUsed) {
     s.guardUsed = true;
-    const w = g.seats.find((x) => x.role === 'witch' && x.alive);
+    let backlashWitch = 0;
+    const w = g.seats.find((x) => x.role === 'witch' && x.alive && x.n !== n);
     if (w) {
       w.alive = false;
       w.deadAt = { round: g.round, phase: 'night', reason: 'poison' };
       backlashWitch = w.n;
     }
+    saveState();
+    updateSeats();
+    updateFlow();
+    checkWinner();
+    toast(`🛡 守卫挡下了毒药：${n} 号没有中毒；🧪 女巫${backlashWitch ? ' ' + backlashWitch + ' 号' : ''}被反噬死亡`);
+    return;
   }
+
+  // —— 真正出局 ——
+  s.alive = false;
+  s.deadAt = { round: g.round, phase: DEATH_REASONS[reason].phase, reason };
 
   saveState();
   updateSeats();
   updateFlow();
   const w = checkWinner();
-  if (backlashWitch) {
-    toast(`🧪 毒药毒中守卫守护的人 → 女巫 ${backlashWitch} 号被反噬死亡（${n} 号也出局）`);
-  } else if (sameGuardSave) {
+  if (sameGuardSave) {
     toast(`⚠️ 同守同救失效：${n} 号既被守卫守护、又被女巫解药救，两个效果都失效，${n} 号仍然出局`);
   } else if (!w) {
     toast(`${n} 号以「${DEATH_REASONS[reason].label}」出局`);
@@ -668,7 +672,7 @@ function openSeatSheet(n) {
             <button class="btn ${g.potion.antidote ? '' : 'ok'}" data-act="potion" data-kind="antidote" data-n="${n}">${g.potion.antidote ? '标记解药已用' : '恢复解药'}</button>
             <button class="btn ${g.potion.poison ? '' : 'ok'}" data-act="potion" data-kind="poison" data-n="${n}">${g.potion.poison ? '标记毒药已用' : '恢复毒药'}</button>
           </div>
-          <p class="hint sm">规则：解药救的人与守卫守护的人是同一个 → 同守同救，两个效果都失效；毒药毒中守卫守护的人 → 女巫被反噬死亡。</p>
+          <p class="hint sm">规则：解药救的人与守卫守护的人是同一个 → 同守同救，两个效果都失效；毒药毒中守卫守护的人 → 守卫挡下毒药（被毒者不死），只有女巫被反噬死亡。</p>
         </div>` : ''}
       <button class="btn block" data-act="sheet-peek" data-n="${n}">👁 查看身份牌（按住屏幕才显示）</button>
       ${s.alive

@@ -407,14 +407,15 @@ function resolveNight() {
   let witchBacklash = 0;
   if (n.witchAct === 'poison' && n.witchPoison) {
     G.potion.poison = false;
-    if (!deaths.includes(n.witchPoison)) deaths.push(n.witchPoison);
-    // 毒药毒中守卫守护的人 → 女巫被反噬死亡
     if (guarded && guarded === n.witchPoison) {
+      // 毒药毒中守卫守护的人：守卫挡下毒药（被毒者不死），女巫被反噬死亡
       const w = G.players.find((p) => p.role === 'witch' && p.alive && p.seat !== n.witchPoison);
       if (w) {
         if (!deaths.includes(w.seat)) deaths.push(w.seat);
         witchBacklash = w.seat;
       }
+    } else if (!deaths.includes(n.witchPoison)) {
+      deaths.push(n.witchPoison);
     }
   }
   G.guardPrev = guarded || 0;
@@ -425,8 +426,12 @@ function resolveNight() {
   n.witchBacklash = witchBacklash;
   deaths.forEach((seat) => { kill(seat, 'night'); });
   // 标记出局原因（用于播报“是否发动技能”与被毒猎人不能开枪）
-  if (n.witchAct === 'poison' && n.witchPoison) { const tp = pBySeat(n.witchPoison); if (tp && !tp.alive) tp.deadAt.reason = 'poison'; }
+  if (n.witchAct === 'poison' && n.witchPoison) {
+    const tp = pBySeat(n.witchPoison);
+    if (tp && !tp.alive) tp.deadAt.reason = 'poison';
+  }
   if (witchBacklash) { const wb = pBySeat(witchBacklash); if (wb && !wb.alive) wb.deadAt.reason = 'backlash'; }
+  n.poisonBlocked = !!(n.witchAct === 'poison' && n.witchPoison && guarded && guarded === n.witchPoison);
   const h = G.players.find((p) => p.role === 'hunter' && deaths.includes(p.seat) && p.seat !== n.witchPoison && !p.skillUsed);
   G.pendingHunter = h ? { seat: h.seat, source: 'dawn' } : null;
   if (!G.pendingHunter) checkWinner(); // 猎人还需开枪时，等开完枪再结算胜负
@@ -1054,7 +1059,7 @@ function flowStatus() {
         ${n.sameGuardSave ? '<div class="live-row dim">（同守同救失效：守卫守护 + 女巫解药同一个人 → 两个效果都失效，仍然死亡）</div>' : ''}
         ${n.guardedHit ? '<div class="live-row dim">（狼人击杀被守卫挡住）</div>' : ''}
         ${n.saved ? '<div class="live-row dim">（狼人击杀被女巫用解药救回）</div>' : ''}
-        ${n.witchBacklash ? `<div class="live-row dim">（毒药毒中守卫守护的人 → 女巫 ${seatLabel(n.witchBacklash)} 被反噬死亡）</div>` : ''}
+        ${n.witchBacklash ? `<div class="live-row dim">（毒药毒中守卫守护的人 → 守卫挡下毒药，被毒者不死；女巫 ${seatLabel(n.witchBacklash)} 被反噬死亡）</div>` : ''}
         ${G.pendingHunter && !G.hunterDone ? `<div class="live-row"><b>🏹 猎人 ${seatLabel(G.pendingHunter.seat)}</b> <span class="dim">等待他在手机上选择是否发动技能…</span></div>` : ''}
         ${G.hunterDone ? `<div class="live-row"><b>🏹 猎人</b> <span class="${G.hunterShot ? 'bad-text' : 'ok-text'}">${G.hunterShot ? '带走了 ' + seatLabel(G.hunterShot) : '放弃开枪'}</span></div>` : ''}
       </div>`;
