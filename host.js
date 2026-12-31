@@ -21,7 +21,7 @@ function freshG() {
   return {
     v: 2, room,
     started: false,
-    cfg: { wolf: 3, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0, win: 'all' }, // win: 'all' 屠城 | 'side' 屠边
+    cfg: { wolf: 3, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0, win: 'all' }, // win: 'all' 屠城 | 'side' 屠边
     players: [],               // { seat, name, token, peerId, connected, bot, role, alive, skillUsed, deadAt }
     round: 1,
     phase: 'lobby',            // lobby | night | day | over
@@ -45,6 +45,7 @@ function loadG() {
     if (!raw) return null;
     const g = JSON.parse(raw);
     if (!g || g.room !== room) return null;
+    g.cfg = Object.assign({ wolf: 3, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0, win: 'all' }, g.cfg || {});
     g.players = (g.players || []).map((p) => ({ ...p, connected: false, peerId: null }));
     return g;
   } catch (e) { return null; }
@@ -177,18 +178,19 @@ function promptFor(p) {
     }
 
     case 'wolf': {
-      if (p.role === 'wolf' && p.alive) {
-        const mates = G.players.filter((x) => x.role === 'wolf').map((x) => ({
+      if (isWolfRole(p.role) && p.alive) {
+        const mates = G.players.filter((x) => isWolfRole(x.role)).map((x) => ({
           seat: x.seat, name: x.name, alive: x.alive, chosen: !!(n.wolfVotes && n.wolfVotes[x.seat]),
+          role: x.role === 'whitewolf' ? 'whitewolf' : 'wolf',
         }));
         const my = myChosen(n.wolfVotes);
         if (my) {
           return { type: 'result', icon: '🐺', title: '已选择目标', lines: [`你选择了击杀 ${seatLabel(my)}`, '等待其他狼人…'], ack: false, mates };
         }
         return {
-          type: 'pick', kind: 'wolf', icon: '🐺', title: '狼人请睁眼',
+          type: 'pick', kind: 'wolf', icon: p.role === 'whitewolf' ? '👑' : '🐺', title: '狼人请睁眼',
           hint: '和队友选同一个目标；意见不同时按多数票，平票随机',
-          targets: targets((x) => x.role !== 'wolf'), chosen: 0, confirm: '确认击杀', mates,
+          targets: targets((x) => !isWolfRole(x.role)), chosen: 0, confirm: '确认击杀', mates,
         };
       }
       return close('请闭眼');
@@ -202,11 +204,15 @@ function promptFor(p) {
               : ['今晚没有使用药水'];
           return { type: 'result', icon: '🧪', title: '女巫行动完成', lines, ack: false };
         }
-        const killed = n.wolfTarget || 0;
+        // 只有还有解药时才在女巫手机上显示死者号数（没解药只能毒或不用）
+        const hasAntidote = !!G.potion.antidote;
+        const killedSeat = n.wolfTarget || 0;
+        const showKilled = hasAntidote ? killedSeat : 0;
         return {
           type: 'witch', icon: '🧪', title: '女巫请睁眼',
-          killed, killedName: killed ? seatLabel(killed) : '',
-          canSave: !!G.potion.antidote && !!killed, canPoison: !!G.potion.poison,
+          killed: showKilled, killedName: showKilled ? seatLabel(showKilled) : '',
+          noAntidote: !hasAntidote,
+          canSave: hasAntidote && !!killedSeat, canPoison: !!G.potion.poison,
           targets: targets((x) => x.seat !== p.seat),
         };
       }
@@ -279,17 +285,27 @@ function promptFor(p) {
   }
 }
 
+function canWhitewolfExplode(p) {
+  return G.phase === 'day' && ['dawn', 'speech', 'vote'].includes(G.step)
+    && p.role === 'whitewolf' && p.alive && !p.skillUsed;
+}
+
 function viewFor(p) {
-  return {
-    t: 'view',
-    v: {
-      room: G.room, started: G.started, phase: G.phase, step: G.step, round: G.round,
-      you: { seat: p.seat, name: p.name, role: p.role, alive: p.alive },
-      players: G.players.map((x) => ({ seat: x.seat, name: x.name, alive: x.alive, connected: x.connected })),
-      prompt: promptFor(p),
-      winner: G.winner || null,
-    },
+  const v = {
+    room: G.room, started: G.started, phase: G.phase, step: G.step, round: G.round,
+    you: { seat: p.seat, name: p.name, role: p.role, alive: p.alive },
+    players: G.players.map((x) => ({ seat: x.seat, name: x.name, alive: x.alive, connected: x.connected })),
+    prompt: promptFor(p),
+    winner: G.winner || null,
   };
+  // 白狼王：白天任何时候可以翻牌自爆并带走一名玩家
+  if (canWhitewolfExplode(p)) {
+    v.explode = {
+      avail: true,
+      targets: G.players.filter((x) => x.alive && x.seat !== p.seat).map((x) => ({ seat: x.seat, name: x.name })),
+    };
+  }
+  return { t: 'view', v };
 }
 
 function broadcast() {
@@ -319,7 +335,7 @@ function kill(seat, reason) {
 function checkWinner() {
   if (G.winner) return G.winner;
   const alive = G.players.filter((p) => p.alive && p.role);
-  const wolves = alive.filter((p) => p.role === 'wolf').length;
+  const wolves = alive.filter((p) => isWolfRole(p.role)).length;
   const good = alive.length - wolves;
   const gods = alive.filter((p) => GODS.includes(p.role)).length;
   const vills = alive.filter((p) => p.role === 'villager').length;
@@ -389,7 +405,7 @@ function resolveNight() {
   if (!G.pendingHunter) checkWinner(); // 猎人还需开枪时，等开完枪再结算胜负
 }
 
-function enterNight(increment) {
+function enterNight(increment, extraBefore) {
   if (increment) G.round++;
   G.phase = 'night';
   G.pendingHunter = null; G.hunterDone = false; G.hunterShot = 0;
@@ -401,12 +417,12 @@ function enterNight(increment) {
   G.acks = {};
   const steps = ['night_start'];
   if (hasAlive('guard')) steps.push('guard');
-  if (hasAlive('wolf')) steps.push('wolf');
+  if (G.players.some((p) => isWolfRole(p.role) && p.alive)) steps.push('wolf');
   if (hasAlive('witch')) steps.push('witch');
   if (hasAlive('seer')) steps.push('seer');
   G.steps = steps;
   G.step = '';
-  enterStep('night_start');
+  enterStep('night_start', extraBefore);
 }
 
 function enterDay() {
@@ -425,7 +441,35 @@ const STEP_VOICE = {
   dawn: 'day', hunter: 'hunter_die', speech: 'speech', vote: 'vote', over: 'end',
 };
 
-function enterStep(step) {
+/* 离开某一步时的“请闭眼”语音 */
+function closeVoicesOf(step) {
+  switch (step) {
+    case 'guard': return ['guard_close'];
+    case 'wolf': return ['wolf_close'];
+    case 'witch': return ['witch_close'];
+    case 'seer': return ['seer_close'];
+    case 'hunter': return ['hunter_close'];
+    default: return [];
+  }
+}
+/* 进入某一步时的“请睁眼”语音（女巫拆成：女巫请睁眼 + 昨夜他死了…） */
+function openVoicesOf(step) {
+  switch (step) {
+    case 'night_start': return ['night_start'];
+    case 'guard': return ['guard'];
+    case 'wolf': return ['wolf'];
+    case 'witch': return ['witch_open', (G.night && G.night.wolfTarget) ? 'witch_die' : 'witch_nodie'];
+    case 'seer': return ['seer'];
+    case 'dawn': return ['day'];
+    case 'hunter': return ['hunter_die'];
+    case 'speech': return ['speech'];
+    case 'vote': return ['vote'];
+    case 'over': return ['end'];
+    default: return [];
+  }
+}
+
+function enterStep(step, extraBefore) {
   const prev = G.step;
   if (prev === 'wolf' && step !== 'wolf') finalizeWolf();
   G.step = step;
@@ -436,7 +480,14 @@ function enterStep(step) {
   saveG();
   updateAll();
   broadcast();
-  if (G.autoVoice && STEP_VOICE[step]) Sound.play(STEP_VOICE[step]);
+  // 自动播报：上一步的“请闭眼” → 本步的“请睁眼”
+  if (G.autoVoice) {
+    const seq = [];
+    if (prev && prev !== step) seq.push(...closeVoicesOf(prev));
+    if (extraBefore) seq.push(...extraBefore);
+    seq.push(...openVoicesOf(step));
+    if (seq.length) Sound.play(seq);
+  }
 }
 
 function nextStepTitle() {
@@ -482,6 +533,27 @@ function tallyVote() {
   afterChange();
 }
 
+/* ---------- 白狼王自爆 ---------- */
+function dayWhitewolf() {
+  if (G.phase !== 'day' || !['dawn', 'speech', 'vote'].includes(G.step)) return null;
+  return G.players.find((p) => p.role === 'whitewolf' && p.alive && !p.skillUsed) || null;
+}
+
+function doExplode(wwSeat, target) {
+  const ww = pBySeat(wwSeat);
+  const tv = pBySeat(target);
+  if (!ww || !ww.alive || !tv || !tv.alive || target === wwSeat) return;
+  ww.skillUsed = true;
+  kill(wwSeat, 'explode');
+  kill(target, 'explode');
+  checkWinner();
+  saveG();
+  if (G.winner) { afterChange(); toast(`白狼王 ${wwSeat} 号自爆，带走了 ${target} 号`); return; }
+  // 自爆 → 立即进入黑夜（跳过今天剩下的流程），先报“白狼王自爆，带走了 X 号”
+  enterNight(true, ['explode', 'num_' + target]);
+  toast(`白狼王 ${wwSeat} 号自爆，带走了 ${target} 号，直接进入黑夜`);
+}
+
 /* ---------- 玩家行动 ---------- */
 function handleAct(p, msg) {
   const kind = msg.kind, target = Number(msg.target) || 0;
@@ -496,9 +568,9 @@ function handleAct(p, msg) {
       n.guardTarget = target; changed = true; break;
     }
     case 'wolf': {
-      if (G.step !== 'wolf' || p.role !== 'wolf' || !p.alive || n.wolfVotes[p.seat]) return;
+      if (G.step !== 'wolf' || !isWolfRole(p.role) || !p.alive || n.wolfVotes[p.seat]) return;
       const t = pBySeat(target);
-      if (!t || !t.alive || t.role === 'wolf') return;
+      if (!t || !t.alive || isWolfRole(t.role)) return;
       n.wolfVotes[p.seat] = target; changed = true; break;
     }
     case 'save': {
@@ -518,7 +590,7 @@ function handleAct(p, msg) {
     case 'seer': {
       if (G.step !== 'seer' || p.role !== 'seer' || !p.alive || n.seerCheck) return;
       if (!isAlive(target) || target === p.seat) return;
-      n.seerCheck = { target, isWolf: pBySeat(target).role === 'wolf' }; changed = true; break;
+      n.seerCheck = { target, isWolf: isWolfRole(pBySeat(target).role) }; changed = true; break;
     }
     case 'ack': {
       if (G.step !== 'seer' || p.role !== 'seer') return;
@@ -541,6 +613,13 @@ function handleAct(p, msg) {
       }
       checkWinner();
       changed = true; break;
+    }
+    case 'explode': {
+      // 白狼王白天自爆并带走一名玩家
+      if (!canWhitewolfExplode(p)) return;
+      if (!isAlive(target) || target === p.seat) return;
+      doExplode(p.seat, target);
+      return;
     }
     default: return;
   }
@@ -586,7 +665,8 @@ function runBots() {
 function cfgCounts() {
   const c = G.cfg;
   const specials = c.seer + c.witch + c.hunter + c.guard + c.idiot;
-  return { specials, villagers: G.players.length - c.wolf - specials };
+  const wolves = (c.wolf || 0) + (c.whitewolf || 0);
+  return { specials, villagers: G.players.length - wolves - specials };
 }
 
 function startGame() {
@@ -708,7 +788,7 @@ function renderLobby() {
         ${CONFIG_ROLES.map((r) => {
           const v = G.cfg[r.key];
           const maxed = v >= r.max;
-          const noRoom = r.key !== 'wolf' && rawVillagers <= 0;
+          const noRoom = r.key !== 'wolf' && r.key !== 'whitewolf' && rawVillagers <= 0;
           return `<div class="cfg-row">
             <span class="cfg-name">${ROLES[r.key].icon} ${r.label}</span>
             <div class="stepper">
@@ -873,8 +953,8 @@ function updateRoster() {
 const STEP_INFO = {
   night_start: { title: '天黑请闭眼', tip: '所有玩家闭眼，手机屏幕会提示闭眼。', voice: 'night_start' },
   guard: { title: '守卫请睁眼', tip: '守卫在自己的手机上选择守护对象；选好后主持人点“下一步”。', voice: 'guard' },
-  wolf: { title: '狼人请睁眼', tip: '狼人在各自手机上选击杀目标；离开本步时按多数票结算，平票随机。', voice: 'wolf' },
-  witch: { title: '女巫请睁眼', tip: '女巫手机上会显示今晚被狼人击杀的玩家，她可选解药 / 毒药 / 不用。', voice: 'witch' },
+  wolf: { title: '狼人请睁眼', tip: '狼人在各自手机上选击杀目标（白狼王与狼人一起睁眼）；离开本步时按多数票结算，平票随机。', voice: 'wolf' },
+  witch: { title: '女巫请睁眼', tip: '女巫手机上会显示今晚被狼人击杀的玩家（有解药时），她可选解药 / 毒药 / 不用。', voice: 'witch_open' },
   seer: { title: '预言家请睁眼', tip: '预言家在手机上选查验对象，结果只显示在他自己的手机上。', voice: 'seer' },
   dawn: { title: '天亮了 · 公布死讯', tip: '系统已按守卫 / 狼人 / 女巫的结果算好死亡名单。', voice: 'day' },
   hunter: { title: '猎人开枪', tip: '猎人在自己手机上选择带走一名玩家，或放弃开枪（被毒杀不能开枪）。', voice: 'hunter_die' },
@@ -898,9 +978,9 @@ function flowStatus() {
       </div>`;
     }
     case 'wolf': {
-      const wolves = G.players.filter((p) => p.role === 'wolf' && p.alive);
+      const wolves = G.players.filter((p) => isWolfRole(p.role) && p.alive);
       const votes = n.wolfVotes || {};
-      const rows = wolves.map((w) => `<div class="live-row"><b>🐺 ${w.seat} 号 ${esc(w.name)}</b> ${votes[w.seat] ? `<span class="ok-text">已选 ${seatLabel(votes[w.seat])}</span>` : '<span class="dim">等待选择…</span>'}</div>`).join('');
+      const rows = wolves.map((w) => `<div class="live-row"><b>${w.role === 'whitewolf' ? '👑 白狼王' : '🐺 狼人'} ${w.seat} 号 ${esc(w.name)}</b> ${votes[w.seat] ? `<span class="ok-text">已选 ${seatLabel(votes[w.seat])}</span>` : '<span class="dim">等待选择…</span>'}</div>`).join('');
       let tip = '';
       if (Object.keys(votes).length) {
         const count = {};
@@ -947,7 +1027,7 @@ function flowStatus() {
       return `<div class="flow-live"><div class="live-row"><b>🏹 ${h.seat} 号 ${esc(h.name)}（猎人）</b> ${st}</div></div>`;
     }
     case 'speech':
-      return `<p class="flow-live dim">按顺序发言即可，发言结束点“下一步”进入投票。</p>`;
+      return `<p class="flow-live dim">按顺序发言即可，发言结束点“下一步”进入投票。${dayWhitewolf() ? '（👑 白狼王还在场，随时可能自爆）' : ''}</p>`;
     case 'vote': {
       const votes = G.vote || {};
       const alive = alivePlayers().length;
@@ -991,6 +1071,7 @@ function updateFlow() {
     <div class="flow-actions">
       ${G.step === 'dawn' ? `<button class="btn" data-act="announce-death">📣 播报死讯</button><button class="btn" data-act="announce-peace">🕊️ 平安夜</button>` : ''}
       ${G.step === 'vote' && !G.voteDone ? `<button class="btn" data-act="tally-vote">⚖️ 计票并放逐</button>` : ''}
+      ${dayWhitewolf() ? `<button class="btn danger" data-act="explode-open">💥 白狼王自爆</button>` : ''}
       <button class="btn ghost" data-act="replay">🔊 重播本步语音</button>
     </div>
     <div class="flow-nav">
@@ -1108,6 +1189,24 @@ function openStatusModal() {
     </div>`);
 }
 
+let explodeSeat = 0;
+function openExplodePicker(wwSeat) {
+  const ww = pBySeat(wwSeat); if (!ww) return;
+  const targets = G.players.filter((x) => x.alive && x.seat !== wwSeat);
+  showModal(`
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-seat">💥 白狼王自爆</div>
+        <span class="tag">${wwSeat} 号 ${esc(ww.name)}</span>
+      </div>
+      <p class="hint">白狼王立刻出局并带走一名玩家，随后直接进入黑夜（跳过今天剩下的发言 / 投票）。</p>
+      <div class="pick-grid">
+        ${targets.map((t) => `<button class="pick" data-act="explode-target" data-seat="${t.seat}"><b>${t.seat}</b><span>${esc(t.name)}</span></button>`).join('') || '<p class="hint">没有可带走的玩家</p>'}
+      </div>
+      <button class="btn ghost block" data-act="modal-close">取消</button>
+    </div>`);
+}
+
 function openNewGameModal() {
   showModal(`
     <div class="sheet">
@@ -1164,7 +1263,7 @@ document.addEventListener('click', (e) => {
       const next = G.cfg[key] + delta;
       if (next < rule.min || next > rule.max) return;
       const { villagers } = cfgCounts();
-      if (key !== 'wolf' && delta > 0 && villagers <= 0) { toast('没有空位了，先增加玩家或减少狼人'); return; }
+      if (key !== 'wolf' && key !== 'whitewolf' && delta > 0 && villagers <= 0) { toast('没有空位了，先增加玩家或减少狼人'); return; }
       G.cfg[key] = next; saveG(); renderLobby();
       break;
     }
@@ -1204,7 +1303,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'next-step': hostNext(); break;
-    case 'replay': { const v = stepInfo(G.step).voice; if (v) Sound.play(v); break; }
+    case 'replay': { const v = openVoicesOf(G.step); if (v.length) Sound.play(v); break; }
     case 'announce-death': {
       const d = dawnDeaths();
       if (!d.length) { toast('昨晚没人死亡，已播报平安夜'); Sound.play('peace'); break; }
@@ -1214,6 +1313,8 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'announce-peace': Sound.play('peace'); break;
+    case 'explode-open': { const ww = dayWhitewolf(); if (ww) { explodeSeat = ww.seat; openExplodePicker(ww.seat); } break; }
+    case 'explode-target': { const t = seat; const ws = explodeSeat; explodeSeat = 0; closeModal(); doExplode(ws, t); break; }
     case 'tally-vote': tallyVote(); break;
     case 'voice': Sound.play(el.dataset.id); break;
     case 'stop-voice': Sound.stop(); break;

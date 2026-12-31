@@ -21,6 +21,9 @@ let wantJoin = false;      // 用户已点「加入」，等连接建立后自�
 let sel = null;           // { key, kind, seat }
 let sent = null;          // { key, seat }
 let poisonOpen = false;   // 女巫：是否展开毒药选人
+let explodeOpen = false;  // 白狼王：是否展开自爆选人
+let explodeSel = 0;
+let explodeSent = false;
 let lastKey = '';
 
 /* ============================================================
@@ -112,7 +115,7 @@ function renderGame() {
 
   // 玩家状态变化（比如有人出局）时，本地选择作废
   const key = curKey();
-  if (key !== lastKey) { lastKey = key; sel = null; sent = null; poisonOpen = false; }
+  if (key !== lastKey) { lastKey = key; sel = null; sent = null; poisonOpen = false; explodeOpen = false; explodeSel = 0; }
 
   document.body.classList.toggle('night-on', p.type === 'close');
 
@@ -126,7 +129,34 @@ function renderGame() {
         <button class="p-chip hold-role" data-hold="role">👁 按住看身份</button>
       </div>
       <div class="p-stage" id="stage">${promptHTML(V, p, players)}</div>
+      ${explodeHTML(V)}
     </section>`;
+}
+
+/* 白狼王：白天随时可以翻牌自爆并带走一人 */
+function explodeHTML(v) {
+  const ex = v.explode;
+  if (!ex || !ex.avail) return '';
+  if (explodeSent) {
+    return `<div class="p-card center danger-card"><div class="p-icon">💥</div><h2>已自爆</h2><p class="hint">已带走 ${seatText(explodeSel, v.players)}，等待进入黑夜…</p></div>`;
+  }
+  if (!explodeOpen) {
+    return `<button class="btn danger block explode-btn" data-act="explode-open">💥 白狼王自爆（带走一名玩家）</button>`;
+  }
+  return `<div class="p-card danger-card">
+    <div class="p-icon">💥</div>
+    <h2>白狼王自爆</h2>
+    <p class="hint">你会立刻出局，并带走一名玩家；随后立即进入黑夜（跳过今天剩下的发言 / 投票）。</p>
+    <div class="p-grid">
+      ${(ex.targets || []).map((t) => `<button class="p-target ${explodeSel === t.seat ? 'on' : ''}" data-act="explode-tap" data-seat="${t.seat}">
+        <b>${t.seat}</b><span>${esc(t.name)}</span>
+      </button>`).join('')}
+    </div>
+    <div class="p-confirm big-confirm">
+      <button class="main danger" data-act="explode-confirm" ${explodeSel ? '' : 'disabled'}>${explodeSel ? `💥 自爆并带走 ${seatText(explodeSel, v.players)}` : '先点上面的座位'}</button>
+    </div>
+    <button class="btn ghost block" data-act="explode-cancel">取消</button>
+  </div>`;
 }
 
 function seatText(seat, players) {
@@ -219,9 +249,11 @@ function promptHTML(v, p, players) {
       return `<div class="p-card">
         <div class="p-icon">🧪</div>
         <h2>${esc(p.title || '女巫请睁眼')}</h2>
-        ${p.killed
-          ? `<p class="hint">今晚被狼人击杀的是</p><div class="p-killed">${seatText(p.killed, players)}</div>`
-          : `<p class="hint">今晚没有人被狼人击杀。</p>`}
+        ${p.noAntidote
+          ? `<p class="hint">你已没有解药，今晚只能选择是否使用毒药。</p>`
+          : (p.killed
+            ? `<p class="hint">今晚被狼人击杀的是</p><div class="p-killed">${seatText(p.killed, players)}</div>`
+            : `<p class="hint">今晚没有人被狼人击杀。</p>`)}
         <div class="p-actions">
           ${p.canSave ? `<button class="btn ok block" data-act="save">💊 使用解药 · 救 ${seatText(p.killed, players)}</button>` : ''}
           ${p.canPoison && !poisonOpen ? `<button class="btn danger block" data-act="open-poison">☠️ 使用毒药</button>` : ''}
@@ -369,6 +401,16 @@ document.addEventListener('click', (e) => {
     case 'close-poison': poisonOpen = false; sel = null; renderGame(); break;
     case 'hunter-skip': sent = { key: curKey(), seat: 0 }; net.send({ t: 'act', kind: 'shoot', target: 0 }); renderGame(); break;
     case 'ack': net.send({ t: 'act', kind: 'ack' }); break;
+    case 'explode-open': explodeOpen = true; explodeSel = 0; explodeSent = false; renderGame(); break;
+    case 'explode-tap': explodeSel = seat; renderGame(); break;
+    case 'explode-cancel': explodeOpen = false; explodeSel = 0; renderGame(); break;
+    case 'explode-confirm': {
+      if (!explodeSel || !V || !V.explode) return;
+      explodeSent = true;
+      net.send({ t: 'act', kind: 'explode', target: explodeSel });
+      renderGame();
+      break;
+    }
     default: break;
   }
 });

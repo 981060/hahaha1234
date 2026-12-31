@@ -7,7 +7,7 @@
  * 状态
  * ============================================================ */
 const STORE_KEY = 'werewolf-judge-v1';
-const defaultConfig = () => ({ seats: 9, wolf: 3, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0 });
+const defaultConfig = () => ({ seats: 9, wolf: 3, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0 });
 
 function loadState() {
   try {
@@ -15,6 +15,7 @@ function loadState() {
     if (!raw) return null;
     const s = JSON.parse(raw);
     if (!s || !s.config) return null;
+    s.config = Object.assign(defaultConfig(), s.config);
     if (s.view === 'game' && (!s.game || !Array.isArray(s.game.seats) || !s.game.seats.length)) s.view = 'setup';
     return s;
   } catch (e) { return null; }
@@ -29,8 +30,8 @@ let state = loadState() || { view: 'setup', config: defaultConfig(), game: null 
 function renderSetup() {
   const c = state.config;
   const specials = c.seer + c.witch + c.hunter + c.guard + c.idiot;
-  const villagers = c.seats - c.wolf - specials;
-  const sameAs = (p) => ['seats', 'wolf', 'seer', 'witch', 'hunter', 'guard', 'idiot'].every((k) => c[k] === p[k]);
+  const villagers = c.seats - c.wolf - (c.whitewolf || 0) - specials;
+  const sameAs = (p) => ['seats', 'wolf', 'whitewolf', 'seer', 'witch', 'hunter', 'guard', 'idiot'].every((k) => (c[k] || 0) === (p[k] || 0));
 
   $('#app').innerHTML = `
   <section class="setup">
@@ -350,7 +351,7 @@ function markAlive(n) {
 function checkWinner(silent) {
   const g = state.game;
   const alive = g.seats.filter((s) => s.alive);
-  const wolves = alive.filter((s) => s.role === 'wolf').length;
+  const wolves = alive.filter((s) => isWolfRole(s.role)).length;
   const good = alive.length - wolves;
   let w = null;
   if (wolves === 0) w = 'good';
@@ -576,7 +577,7 @@ document.addEventListener('click', (e) => {
       const next = c.seats + Number(el.dataset.delta);
       if (next < 6 || next > 18) return;
       const specials = c.seer + c.witch + c.hunter + c.guard + c.idiot;
-      if (next < c.wolf + specials) { toast('先把狼人或神职减少，再减少人数'); return; }
+      if (next < c.wolf + (c.whitewolf || 0) + specials) { toast('先把狼人或神职减少，再减少人数'); return; }
       c.seats = next; saveState(); renderSetup(); break;
     }
     case 'cfg': {
@@ -585,15 +586,15 @@ document.addEventListener('click', (e) => {
       const next = c[key] + delta;
       if (next < rule.min || next > rule.max) return;
       const specials = c.seer + c.witch + c.hunter + c.guard + c.idiot;
-      const villagers = c.seats - c.wolf - specials;
-      if (key !== 'wolf' && delta > 0 && villagers <= 0) { toast('没有空位了，先增加人数或减少狼人'); return; }
+      const villagers = c.seats - c.wolf - (c.whitewolf || 0) - specials;
+      if (key !== 'wolf' && key !== 'whitewolf' && delta > 0 && villagers <= 0) { toast('没有空位了，先增加人数或减少狼人'); return; }
       c[key] = next; saveState(); renderSetup(); break;
     }
     case 'preset': {
       const p = PRESETS[Number(el.dataset.i)];
       if (!p) return;
       const { name, ...cfg } = p;
-      state.config = { ...cfg };
+      state.config = { whitewolf: 0, ...cfg };
       saveState(); renderSetup(); break;
     }
     case 'start': deal(); break;

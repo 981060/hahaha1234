@@ -22,6 +22,7 @@ function toast(msg) {
  * ============================================================ */
 const ROLES = {
   wolf:     { name: '狼人',   evil: true,  icon: '🐺', desc: '夜晚与队友商量后击杀一名玩家，白天要伪装成好人。' },
+  whitewolf:{ name: '白狼王', evil: true,  icon: '👑', desc: '狼人阵营，夜晚和狼人一起行动；白天可以翻牌自爆并带走一名玩家，自爆后立即进入黑夜。' },
   seer:     { name: '预言家', evil: false, icon: '🔮', desc: '每晚可以查验一名玩家的阵营：好人 或 狼人。' },
   witch:    { name: '女巫',   evil: false, icon: '🧪', desc: '有一瓶解药一瓶毒药，每晚最多用一瓶；毒药可毒死任意玩家。' },
   hunter:   { name: '猎人',   evil: false, icon: '🏹', desc: '被狼人杀死或被放逐时可以开枪带走一名玩家（被毒杀不能开枪）。' },
@@ -29,9 +30,12 @@ const ROLES = {
   idiot:    { name: '白痴',   evil: false, icon: '🤡', desc: '被投票放逐时可以翻牌免于出局，但之后不能再投票。' },
   villager: { name: '平民',   evil: false, icon: '👤', desc: '没有夜间技能，靠白天的发言和投票找出狼人。' },
 };
+/* 狼人阵营（夜晚一起睁眼投票）的角色 */
+const isWolfRole = (role) => role === 'wolf' || role === 'whitewolf';
 
 const CONFIG_ROLES = [
   { key: 'wolf',  label: '狼人',   min: 1, max: 8 },
+  { key: 'whitewolf', label: '白狼王', min: 0, max: 1 },
   { key: 'seer',  label: '预言家', min: 0, max: 1 },
   { key: 'witch', label: '女巫',   min: 0, max: 1 },
   { key: 'hunter',label: '猎人',   min: 0, max: 1 },
@@ -40,12 +44,13 @@ const CONFIG_ROLES = [
 ];
 
 const PRESETS = [
-  { name: '6 人',  seats: 6,  wolf: 2, seer: 1, witch: 1, hunter: 0, guard: 0, idiot: 0 },
-  { name: '8 人',  seats: 8,  wolf: 2, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0 },
-  { name: '9 人',  seats: 9,  wolf: 3, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0 },
-  { name: '10 人', seats: 10, wolf: 3, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 0 },
-  { name: '12 人', seats: 12, wolf: 4, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
-  { name: '15 人', seats: 15, wolf: 4, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
+  { name: '6 人',  seats: 6,  wolf: 2, whitewolf: 0, seer: 1, witch: 1, hunter: 0, guard: 0, idiot: 0 },
+  { name: '8 人',  seats: 8,  wolf: 2, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0 },
+  { name: '9 人',  seats: 9,  wolf: 3, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 0, idiot: 0 },
+  { name: '10 人', seats: 10, wolf: 3, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 0 },
+  { name: '12 人', seats: 12, wolf: 4, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
+  { name: '12 人·白狼王', seats: 12, wolf: 3, whitewolf: 1, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
+  { name: '15 人', seats: 15, wolf: 4, whitewolf: 0, seer: 1, witch: 1, hunter: 1, guard: 1, idiot: 1 },
 ];
 
 /* 法官专用语音清单（id 对应 audio/<id>.wav） */
@@ -58,11 +63,15 @@ const VOICES = [
   { g: 'night', id: 'wolf_kill',    label: '狼人确认击杀目标',     full: '请狼人确认今晚要击杀的目标' },
   { g: 'night', id: 'wolf_close',   label: '狼人请闭眼',           full: '狼人请闭眼' },
   { g: 'night', id: 'witch',        label: '女巫请睁眼',           full: '女巫请睁眼，今晚死亡的玩家是他，你要使用解药吗' },
+  { g: 'night', id: 'witch_open',   label: '女巫请睁眼（短）',     full: '女巫请睁眼' },
+  { g: 'night', id: 'witch_die',    label: '昨夜他死了·是否用解药/毒药', full: '昨夜他死了，请问是否使用解药，是否使用毒药' },
+  { g: 'night', id: 'witch_nodie',  label: '昨夜无人死亡·是否用毒药', full: '昨夜没有人死亡，请问是否使用毒药' },
   { g: 'night', id: 'witch_poison', label: '要使用毒药吗',         full: '你要使用毒药吗' },
   { g: 'night', id: 'witch_close',  label: '女巫请闭眼',           full: '女巫请闭眼' },
   { g: 'night', id: 'seer',         label: '预言家请睁眼',         full: '预言家请睁眼，请选择你要查验的玩家' },
   { g: 'night', id: 'seer_close',   label: '预言家请闭眼',         full: '预言家请闭眼' },
   { g: 'night', id: 'hunter',       label: '猎人请睁眼',           full: '猎人请睁眼，你可以开枪带走一名玩家' },
+  { g: 'night', id: 'hunter_close', label: '猎人请闭眼',           full: '猎人请闭眼' },
   { g: 'day',   id: 'day',          label: '天亮了，请睁眼',       full: '天亮了，请大家睁眼' },
   { g: 'day',   id: 'peace',        label: '平安夜',               full: '昨晚是平安夜，没有玩家死亡' },
   { g: 'day',   id: 'death',        label: '昨晚死亡的玩家是…',    full: '昨晚死亡的玩家是（后面会自动接号码语音）' },
@@ -76,6 +85,7 @@ const VOICES = [
   { g: 'skill', id: 'hunter_die',   label: '猎人出局·是否发动技能', full: '猎人已出局，是否发动技能，带走一名玩家' },
   { g: 'skill', id: 'hunter_shoot', label: '猎人发动技能·带走了…',  full: '猎人发动技能，带走了（后面会自动接号码语音）' },
   { g: 'skill', id: 'hunter_skip',  label: '猎人放弃开枪',         full: '猎人放弃开枪' },
+  { g: 'skill', id: 'explode',      label: '白狼王自爆·带走了…',   full: '白狼王自爆，带走了（后面会自动接号码语音）' },
   { g: 'other', id: 'sheriff_signup', label: '警长竞选开始',       full: '警长竞选开始，请想要竞选警长的玩家举手' },
   { g: 'other', id: 'sheriff_speech', label: '警长候选人发言',     full: '请警长候选人依次发言' },
   { g: 'other', id: 'sheriff_vote',   label: '为警长投票',         full: '请为警长候选人投票' },
